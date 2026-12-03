@@ -524,7 +524,7 @@ globe.add(rim);
 // ---------- Earth's answer to too much shaking ----------
 const earthMesh = planets[2]?.mesh;
 if (earthMesh === undefined) throw new Error('Missing Earth');
-const rocketEvent = createRocketEvent({ globe, camera, earth: earthMesh, radius: R, dot: dotTexture });
+const rocketEvent = createRocketEvent({ globe, camera, earth: earthMesh, sun, floorY: FLOOR_Y, dot: dotTexture });
 const SHAKE_LIMIT = 3; // seconds of shaking Earth puts up with
 let shakeTime = 0;
 let calmTime = 0;
@@ -594,18 +594,11 @@ window.addEventListener('devicemotion', (ev) => {
   if (Math.hypot(ax, ay) > 2.5) deviceKick.x += ax * 0.012, deviceKick.y += ay * 0.012;
 });
 
-// ---------- HUD ----------
+// ---------- HUD: just the button ----------
 const hud = document.createElement('div');
 hud.className = 'hud';
-hud.innerHTML = `
-  <h1>Snow globe <span>· the solar system</span></h1>
-  <p class="hint">Grab the globe and shake it. Orbits find their way home.</p>
-  <div class="meter"><div class="bar"></div></div>
-  <p class="status"></p>`;
 hud.appendChild(shakeButton);
 document.body.appendChild(hud);
-const bar = hud.querySelector<HTMLElement>('.bar');
-const status = hud.querySelector<HTMLElement>('.status');
 
 // ---------- simulation ----------
 const tmp = new THREE.Vector3();
@@ -834,26 +827,6 @@ const updateSnow = (dt: number): void => {
   (snowGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 };
 
-const updateHud = (): void => {
-  let sum = 0;
-  for (const p of planets) sum += Math.min(1, deviation(p));
-  const chaos = sum / planets.length;
-  if (bar !== null) {
-    bar.style.width = `${(chaos * 100).toFixed(1)}%`;
-    bar.style.background = chaos > 0.5 ? '#ff6a55' : chaos > 0.12 ? '#ffc35a' : '#7fd0ff';
-  }
-  if (status !== null) {
-    const worst = planets.reduce((m, p) => (deviation(p) > deviation(m) ? p : m));
-    status.textContent =
-      rocketEvent.status() ??
-      (chaos < 0.03
-        ? 'All orbits nominal.'
-        : chaos < 0.12
-          ? 'Orbits settling back…'
-          : `Orbits disturbed: ${Math.round(chaos * 100)}%. ${worst.name} is furthest off course.`);
-  }
-};
-
 // ---------- camera, resize, loop ----------
 const placeCamera = (): void => {
   const aspect = window.innerWidth / window.innerHeight;
@@ -870,7 +843,6 @@ window.addEventListener('resize', () => {
 });
 
 let last = performance.now();
-let hudTimer = 0;
 const frame = (now: number): void => {
   const dt = Math.max(0, Math.min(0.033, (now - last) / 1000));
   last = now;
@@ -887,11 +859,6 @@ const frame = (now: number): void => {
   const pulse = 1 + Math.sin(time * 2.1) * 0.04 + shakeEnergy * 0.5;
   corona.scale.setScalar(0.6 * pulse);
   sunLight.intensity = 2.2 * (1 + shakeEnergy * 0.4);
-  hudTimer += dt;
-  if (hudTimer > 0.1) {
-    hudTimer = 0;
-    updateHud();
-  }
   composer.render();
   requestAnimationFrame(frame);
 };

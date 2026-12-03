@@ -1,12 +1,13 @@
-// Shake the globe for too long and Earth answers: a rocket launches from Earth, lands upside down on the inside
-// of the dome, and an astronaut climbs out with a banner. Then everyone goes home.
+// Shake the globe for too long and Earth answers: a rocket launches from Earth, circles the sun three times,
+// lands on the snowy floor, and an astronaut walks out and puts up a banner. Then everyone goes home.
 import * as THREE from 'three';
 
 type Options = {
   globe: THREE.Object3D; // everything here lives in the globe's frame, so it moves with the glass
   camera: THREE.Camera;
   earth: THREE.Object3D;
-  radius: number; // inner radius of the glass
+  sun: THREE.Object3D;
+  floorY: number; // the snowy floor inside the globe
   dot: THREE.Texture;
 };
 
@@ -14,21 +15,22 @@ export type RocketEvent = {
   trigger: () => void;
   busy: () => boolean;
   update: (dt: number, time: number) => void;
-  status: () => string | null;
 };
 
-const BANNER_TEXT = ["What's wrong with you.", 'We have Christmas on Earth'];
+const BANNER_TEXT = ['Stop shaking.', 'We got Christmas on Earth'];
 
 // timeline, seconds since the launch
-const T_LAND = 3.2;
-const T_HATCH = 3.8;
-const T_ARRIVE = 5.2;
-const T_UNFURLED = 6.2;
-const T_ROLL = 18;
-const T_ROLLED = 19;
-const T_BOARDED = 20.4;
-const T_HOME = 23.6;
+const T_LOOPS = 10.5; // three laps around the sun, spiralling outward
+const T_LAND = 13; // down to the floor, tail first
+const T_HATCH = 13.6;
+const T_ARRIVE = 15;
+const T_UNFURLED = 16;
+const T_ROLL = 28;
+const T_ROLLED = 29;
+const T_BOARDED = 30.4;
+const T_HOME = 34;
 
+const LOOPS = 3;
 const ROCKET_SCALE = 1.6;
 const ASTRO_SCALE = 2.0;
 
@@ -47,25 +49,25 @@ const bezier = (p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THR
     .addScaledVector(p3, t * t * t);
 };
 
-export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options): RocketEvent => {
+export const createRocketEvent = ({ globe, camera, earth, sun, floorY, dot }: Options): RocketEvent => {
   const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4, metalness: 0.2 });
   const red = new THREE.MeshStandardMaterial({ color: 0xd0202a, roughness: 0.5 });
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x333840, roughness: 0.4, metalness: 0.8 });
   const glassBlue = new THREE.MeshStandardMaterial({ color: 0x66b6ff, roughness: 0.1, metalness: 0.3, emissive: 0x113355 });
   const gold = new THREE.MeshStandardMaterial({ color: 0xe0a83a, roughness: 0.15, metalness: 1 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.7 });
 
   // ---------- rocket: nose along +y, base at y = -0.11 ----------
   const rocket = new THREE.Group();
   {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.18, 20), white);
-    rocket.add(body);
+    rocket.add(new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.18, 20), white));
     const nose = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.08, 20), red);
     nose.position.y = 0.13;
     rocket.add(nose);
-    const window = new THREE.Mesh(new THREE.SphereGeometry(0.013, 12, 8), glassBlue);
-    window.position.set(0, 0.04, 0.03);
-    window.scale.z = 0.5;
-    rocket.add(window);
+    const porthole = new THREE.Mesh(new THREE.SphereGeometry(0.013, 12, 8), glassBlue);
+    porthole.position.set(0, 0.04, 0.03);
+    porthole.scale.z = 0.5;
+    rocket.add(porthole);
     for (let i = 0; i < 3; i++) {
       const fin = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.05, 0.03), red);
       const a = (i / 3) * Math.PI * 2;
@@ -90,7 +92,7 @@ export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options
   const ROCKET_HALF = 0.11 * ROCKET_SCALE;
 
   // exhaust
-  const EXHAUST = 120;
+  const EXHAUST = 160;
   const exPos = new Float32Array(EXHAUST * 3);
   const exVel = new Float32Array(EXHAUST * 3);
   const exCol = new Float32Array(EXHAUST * 3);
@@ -142,15 +144,15 @@ export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options
   astronaut.scale.setScalar(ASTRO_SCALE);
   astronaut.visible = false;
   globe.add(astronaut);
-  const astroHand = new THREE.Vector3(0.03, 0.06, 0.03); // in astronaut space
 
-  // ---------- banner ----------
-  const BANNER_W = 1.75;
-  const BANNER_H = 0.46;
+  // ---------- banner on two poles ----------
+  const BANNER_W = 1.7;
+  const BANNER_H = 0.45;
+  const BANNER_TOP = floorY + 0.85; // height of the banner's top edge
   const bannerTex = (() => {
     const c = document.createElement('canvas');
     c.width = 1024;
-    c.height = 268;
+    c.height = 270;
     const ctx = c.getContext('2d');
     if (ctx === null) throw new Error('No 2D canvas');
     ctx.fillStyle = '#fbf6ea';
@@ -165,62 +167,80 @@ export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options
     ctx.fillStyle = '#9b0f16';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 76px Georgia, serif';
-    ctx.fillText(BANNER_TEXT[0] ?? '', c.width / 2, 98);
-    ctx.font = '700 64px Georgia, serif';
-    ctx.fillText(BANNER_TEXT[1] ?? '', c.width / 2, 186);
+    ctx.font = '700 84px Georgia, serif';
+    ctx.fillText(BANNER_TEXT[0] ?? '', c.width / 2, 100);
+    ctx.font = '700 66px Georgia, serif';
+    ctx.fillText(BANNER_TEXT[1] ?? '', c.width / 2, 190);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
     return t;
   })();
-  const bannerGeo = new THREE.PlaneGeometry(BANNER_W, BANNER_H, 32, 4);
+  // pivot at the top edge, so it unrolls downward
+  const bannerGeo = new THREE.PlaneGeometry(BANNER_W, BANNER_H, 32, 4).translate(0, -BANNER_H / 2, 0);
   const bannerBase = Float32Array.from((bannerGeo.attributes.position as THREE.BufferAttribute).array);
-  const banner = new THREE.Mesh(bannerGeo, new THREE.MeshBasicMaterial({ map: bannerTex, side: THREE.DoubleSide, toneMapped: false, transparent: true }));
+  const banner = new THREE.Mesh(
+    bannerGeo,
+    new THREE.MeshBasicMaterial({ map: bannerTex, side: THREE.DoubleSide, toneMapped: false, transparent: true }),
+  );
   banner.renderOrder = 12; // after the glass, so the glass haze does not wash it out
   banner.visible = false;
   globe.add(banner);
-  const strings = new THREE.LineSegments(
-    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3)),
-    new THREE.LineBasicMaterial({ color: 0xd8d0c0 }),
-  );
-  strings.frustumCulled = false;
-  strings.visible = false;
-  globe.add(strings);
+  const poleGeo = new THREE.CylinderGeometry(0.009, 0.009, 1, 8).translate(0, 0.5, 0); // base at the origin
+  const poles = [new THREE.Mesh(poleGeo, wood), new THREE.Mesh(poleGeo, wood)];
+  const knobs = [new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), gold), new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), gold)];
+  for (const p of [...poles, ...knobs]) {
+    p.visible = false;
+    globe.add(p);
+  }
 
   // ---------- where things go (globe frame) ----------
-  const top = new THREE.Vector3(0, 1, 0.35).normalize().multiplyScalar(radius);
-  const landing = top.clone().add(new THREE.Vector3(-0.5, 0, 0)).setLength(radius - 0.005);
-  const landN = landing.clone().normalize(); // outward normal at the landing spot
-  const rocketRest = landing.clone().addScaledVector(landN, -ROCKET_HALF);
-  const hatch = top.clone().add(new THREE.Vector3(-0.38, 0, 0)).setLength(radius - 0.005);
-  const astroSpot = top.clone().add(new THREE.Vector3(0.55, 0, 0)).setLength(radius - 0.005);
-  const bannerCenter = top.clone().multiplyScalar(0.56).add(new THREE.Vector3(0.03, 0, 0.1));
+  const rocketRest = new THREE.Vector3(-1.0, floorY + ROCKET_HALF, 0.15);
+  const hatch = new THREE.Vector3(-0.88, floorY, 0.3);
+  const bannerAt = new THREE.Vector3(0, BANNER_TOP, 0.38);
+  const astroSpot = new THREE.Vector3(0.95, floorY, 0.45);
 
   const Y = new THREE.Vector3(0, 1, 0);
-  const landQuat = new THREE.Quaternion().setFromUnitVectors(Y, landN.clone().negate()); // nose into the globe
+  const upright = new THREE.Quaternion(); // nose up
   const start = new THREE.Vector3();
+  const loopEnd = new THREE.Vector3();
+  const loopTangent = new THREE.Vector3();
+  const sunPos = new THREE.Vector3();
   const c1 = new THREE.Vector3();
   const c2 = new THREE.Vector3();
   const tmp = new THREE.Vector3();
   const tmp2 = new THREE.Vector3();
-  const dir = new THREE.Vector3();
+  const prev = new THREE.Vector3();
   const flyQuat = new THREE.Quaternion();
   const m = new THREE.Matrix4();
+  let startAngle = 0;
+  let startR = 0;
+  let startY = 0;
 
   let t = -1; // < 0: idle
 
-  const earthLocal = (out: THREE.Vector3): THREE.Vector3 => {
-    earth.getWorldPosition(out);
+  const toLocal = (o: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 => {
+    o.getWorldPosition(out);
     return globe.worldToLocal(out);
   };
 
-  const placeOnPath = (p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3, u: number): void => {
-    bezier(p0, p1, p2, p3, u, rocket.position);
-    bezier(p0, p1, p2, p3, Math.min(1, u + 0.01), tmp);
-    if (u >= 0.99) bezier(p0, p1, p2, p3, 0.98, tmp2), dir.subVectors(rocket.position, tmp2);
-    else dir.subVectors(tmp, rocket.position);
-    if (dir.lengthSq() > 1e-10) flyQuat.setFromUnitVectors(Y, dir.normalize());
+  // the three laps: around the sun, widening from Earth's orbit to the edge of the system
+  const loopPoint = (u: number, out: THREE.Vector3): THREE.Vector3 => {
+    const a = startAngle + u * LOOPS * Math.PI * 2;
+    const r = startR + (1.3 - startR) * smooth(0, 0.6, u);
+    const y = THREE.MathUtils.lerp(startY, sunPos.y + 0.35, smooth(0, 1, u)) + Math.sin(u * LOOPS * Math.PI * 2) * 0.18;
+    return out.set(sunPos.x + Math.cos(a) * r, y, sunPos.z + Math.sin(a) * r);
+  };
+
+  const rocketPathAt = (time: number, out: THREE.Vector3): THREE.Vector3 => {
+    if (time < T_LOOPS) {
+      // gentle start, then a steady pace
+      const s = time / T_LOOPS;
+      const u = s < 0.15 ? (s * s) / 0.3 : s - 0.075;
+      return loopPoint(u / 0.925, out);
+    }
+    const u = smooth(T_LOOPS, T_LAND, time);
+    return bezier(loopEnd, c1, c2, rocketRest, u, out);
   };
 
   const emit = (dt: number, rate: number): void => {
@@ -243,6 +263,7 @@ export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options
       exAge[i] = age;
       const o = i * 3;
       for (let k = 0; k < 3; k++) exPos[o + k] = (exPos[o + k] ?? 0) + (exVel[o + k] ?? 0) * dt;
+      if ((exPos[o + 1] ?? 0) < floorY) exPos[o + 1] = floorY; // smoke spreads over the snow
       const f = Math.max(0, 1 - age / 0.9);
       exCol[o] = (0.6 + 1.4 * f) * f;
       exCol[o + 1] = (0.5 + 0.6 * f) * f;
@@ -252,19 +273,24 @@ export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options
     (exGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
   };
 
-  // stand the astronaut on the glass at a point, feet on the glass, head toward the middle, facing the viewer
+  // stand upright on the floor, facing the viewer
   const standAt = (p: THREE.Vector3): void => {
     astronaut.position.copy(p);
-    const up = tmp.copy(p).normalize().negate();
-    const camLocal = globe.worldToLocal(tmp2.copy(camera.position)).sub(p).normalize();
-    const fwd = camLocal.addScaledVector(up, -camLocal.dot(up)).normalize();
-    const right = dir.crossVectors(up, fwd).normalize();
-    m.makeBasis(right, up, fwd);
-    astronaut.quaternion.setFromRotationMatrix(m);
+    const cam = globe.worldToLocal(tmp2.copy(camera.position));
+    astronaut.rotation.set(0, Math.atan2(cam.x - p.x, cam.z - p.z), 0);
   };
 
-  const onSphere = (a: THREE.Vector3, b: THREE.Vector3, u: number, out: THREE.Vector3): THREE.Vector3 =>
-    out.lerpVectors(a, b, u).setLength(radius - 0.005);
+  const faceAlong = (from: THREE.Vector3, to: THREE.Vector3): void => {
+    tmp.subVectors(to, from);
+    if (tmp.lengthSq() > 1e-10) flyQuat.setFromUnitVectors(Y, tmp.normalize());
+  };
+
+  const hideAll = (): void => {
+    rocket.visible = false;
+    astronaut.visible = false;
+    banner.visible = false;
+    for (const p of [...poles, ...knobs]) p.visible = false;
+  };
 
   const update = (dt: number, time: number): void => {
     updateExhaust(dt);
@@ -275,55 +301,49 @@ export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options
     rocket.visible = true;
     let thrust = 0;
     if (t < T_LAND) {
-      const u = smooth(0, T_LAND, t);
-      c1.copy(start).add(tmp.set(0, 0.9, 0.2));
-      c2.copy(rocketRest).addScaledVector(landN, -0.9);
-      placeOnPath(start, c1, c2, rocketRest, u);
-      // flip in the last part and come down tail first
-      rocket.quaternion.copy(flyQuat).slerp(landQuat, smooth(0.55, 0.92, t / T_LAND));
-      rocket.scale.setScalar(ROCKET_SCALE * Math.min(1, 0.3 + t * 1.5));
+      rocketPathAt(t, rocket.position);
+      rocketPathAt(Math.max(0, t - 0.02), prev);
+      faceAlong(prev, rocket.position);
+      // flip upright on the way down and land tail first
+      rocket.quaternion.copy(flyQuat).slerp(upright, smooth(T_LOOPS + 0.8, T_LAND - 0.3, t));
+      rocket.scale.setScalar(ROCKET_SCALE * Math.min(1, 0.3 + t * 1.2));
       thrust = 1;
     } else if (t < T_BOARDED) {
       rocket.position.copy(rocketRest);
-      rocket.quaternion.copy(landQuat);
+      rocket.quaternion.copy(upright);
       rocket.scale.setScalar(ROCKET_SCALE);
       thrust = 1 - smooth(T_LAND, T_LAND + 0.5, t);
     } else if (t < T_HOME) {
+      // straight up, then home to wherever Earth is now
       const u = smooth(T_BOARDED, T_HOME, t);
-      earthLocal(start);
-      c1.copy(rocketRest).addScaledVector(landN, -0.9);
-      c2.copy(start).add(tmp.set(0, 0.9, 0.2));
-      placeOnPath(rocketRest, c1, c2, start, u);
-      // take off nose first, away from the glass
-      rocket.quaternion.copy(landQuat).slerp(flyQuat, smooth(0.05, 0.3, u));
+      toLocal(earth, start);
+      c1.copy(rocketRest).add(tmp.set(0, 1.4, 0));
+      c2.copy(start).add(tmp.set(0, 0.8, 0.3));
+      prev.copy(rocket.position);
+      bezier(rocketRest, c1, c2, start, u, rocket.position);
+      faceAlong(prev, rocket.position);
+      rocket.quaternion.copy(upright).slerp(flyQuat, smooth(0.15, 0.4, u));
       rocket.scale.setScalar(ROCKET_SCALE * Math.max(0.05, 1 - smooth(0.75, 1, u)));
       thrust = 1;
     } else {
-      rocket.visible = false;
-      astronaut.visible = false;
-      banner.visible = false;
-      strings.visible = false;
+      hideAll();
       t = -1;
       return;
     }
     flame.visible = thrust > 0.02;
     flame.scale.set(1, (0.7 + Math.random() * 0.6) * thrust, 1);
-    if (thrust > 0.1) emit(dt, 90 * thrust);
+    if (thrust > 0.1) emit(dt, 110 * thrust);
 
     // ---- astronaut ----
     if (t >= T_HATCH && t < T_BOARDED) {
       astronaut.visible = true;
-      let walking = false;
-      if (t < T_ARRIVE) {
-        onSphere(hatch, astroSpot, smooth(T_HATCH, T_ARRIVE, t), tmp2);
-        walking = true;
-      } else if (t < T_ROLLED) tmp2.copy(astroSpot);
-      else {
-        onSphere(astroSpot, hatch, smooth(T_ROLLED, T_BOARDED - 0.2, t), tmp2);
-        walking = true;
-      }
-      const p = tmp2.clone();
-      standAt(p);
+      let walking = true;
+      if (t < T_ARRIVE) tmp2.lerpVectors(hatch, astroSpot, smooth(T_HATCH, T_ARRIVE, t));
+      else if (t < T_ROLLED) {
+        tmp2.copy(astroSpot);
+        walking = false;
+      } else tmp2.lerpVectors(astroSpot, hatch, smooth(T_ROLLED, T_BOARDED - 0.2, t));
+      standAt(tmp2.clone());
       const grow = Math.min(smooth(T_HATCH, T_HATCH + 0.3, t), 1 - smooth(T_BOARDED - 0.3, T_BOARDED, t));
       astronaut.scale.setScalar(ASTRO_SCALE * Math.max(0.01, grow));
       const step = walking ? Math.sin(time * 14) : 0;
@@ -331,54 +351,56 @@ export const createRocketEvent = ({ globe, camera, earth, radius, dot }: Options
       astroBody.position.y = walking ? Math.abs(step) * 0.004 : 0;
     } else astronaut.visible = false;
 
-    // ---- banner ----
-    const open = Math.min(smooth(T_ARRIVE, T_UNFURLED, t), 1 - smooth(T_ROLL, T_ROLLED, t));
+    // ---- banner: poles go up, then the cloth unrolls from the top ----
+    const poleUp = Math.min(smooth(T_ARRIVE - 0.4, T_ARRIVE + 0.2, t), 1 - smooth(T_ROLLED - 0.1, T_ROLLED + 0.5, t));
+    const open = Math.min(smooth(T_ARRIVE + 0.2, T_UNFURLED, t), 1 - smooth(T_ROLL, T_ROLLED - 0.2, t));
+    const showPoles = poleUp > 0.01;
+    for (const p of [...poles, ...knobs]) p.visible = showPoles;
     banner.visible = open > 0.01;
-    strings.visible = banner.visible;
+    if (showPoles) {
+      // turn the banner to the viewer, but keep it upright
+      banner.position.copy(bannerAt);
+      const cam = globe.worldToLocal(tmp2.copy(camera.position));
+      banner.rotation.set(0, Math.atan2(cam.x - bannerAt.x, cam.z - bannerAt.z), 0);
+      banner.scale.set(1, Math.max(0.02, open), 1);
+      banner.updateMatrix();
+      const height = (BANNER_TOP - floorY + 0.03) * poleUp;
+      poles.forEach((pole, i) => {
+        tmp.set(i === 0 ? -BANNER_W / 2 : BANNER_W / 2, 0, 0).applyMatrix4(banner.matrix);
+        pole.position.set(tmp.x, floorY, tmp.z);
+        pole.scale.set(1, height, 1);
+        knobs[i]?.position.set(tmp.x, floorY + height, tmp.z);
+      });
+    }
     if (banner.visible) {
-      banner.position.copy(bannerCenter);
-      banner.scale.set(open, 0.3 + 0.7 * open, 1);
-      globe.updateMatrixWorld();
-      banner.lookAt(camera.position);
-      // cloth ripple
       const pos = bannerGeo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pos.count; i++) {
         const x = bannerBase[i * 3] ?? 0;
         const y = bannerBase[i * 3 + 1] ?? 0;
-        pos.setZ(i, Math.sin(x * 7 + time * 3.2) * 0.018 + Math.sin(x * 3 - time * 1.7) * 0.012 * (0.5 - y / BANNER_H));
+        const edge = 1 - Math.abs(x) / (BANNER_W / 2); // held still at the poles
+        pos.setZ(i, (Math.sin(x * 7 + time * 3.2) * 0.02 + Math.sin(x * 3 - time * 1.7) * 0.012 * (-y / BANNER_H)) * edge);
       }
       pos.needsUpdate = true;
-      // strings: left top corner to the rocket, right top corner to the astronaut's hand
-      banner.updateMatrix();
-      const sp = strings.geometry.attributes.position as THREE.BufferAttribute;
-      tmp.set(-BANNER_W / 2, BANNER_H / 2, 0).applyMatrix4(banner.matrix);
-      sp.setXYZ(0, tmp.x, tmp.y, tmp.z);
-      tmp.set(0, 0.02, 0).applyQuaternion(rocket.quaternion).add(rocket.position);
-      sp.setXYZ(1, tmp.x, tmp.y, tmp.z);
-      tmp.set(BANNER_W / 2, BANNER_H / 2, 0).applyMatrix4(banner.matrix);
-      sp.setXYZ(2, tmp.x, tmp.y, tmp.z);
-      astronaut.updateMatrix();
-      tmp.copy(astroHand).applyMatrix4(astronaut.matrix);
-      sp.setXYZ(3, tmp.x, tmp.y, tmp.z);
-      sp.needsUpdate = true;
     }
   };
 
   return {
     trigger: () => {
       if (t >= 0) return;
-      earthLocal(start);
+      toLocal(earth, start);
+      toLocal(sun, sunPos);
+      startAngle = Math.atan2(start.z - sunPos.z, start.x - sunPos.x);
+      startR = Math.hypot(start.x - sunPos.x, start.z - sunPos.z);
+      startY = start.y;
+      // where the laps end, and which way the rocket is heading there
+      loopPoint(1, loopEnd);
+      loopPoint(0.995, tmp);
+      loopTangent.subVectors(loopEnd, tmp).normalize();
+      c1.copy(loopEnd).addScaledVector(loopTangent, 0.8);
+      c2.copy(rocketRest).add(tmp.set(0, 1.0, 0));
       t = 0;
     },
     busy: () => t >= 0,
     update,
-    status: () => {
-      if (t < 0) return null;
-      if (t < T_LAND) return 'Earth has launched a rocket. Something about the shaking.';
-      if (t < T_HATCH) return 'The rocket has landed on the glass.';
-      if (t < T_ARRIVE) return 'An astronaut is stepping outside…';
-      if (t < T_ROLLED) return 'Earth has a message for you.';
-      return 'The astronaut is going home.';
-    },
   };
 };

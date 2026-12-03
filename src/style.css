@@ -2,21 +2,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #05060f; }
 body { font: 400 15px/1.4 system-ui, sans-serif; color: #dfe6ff; }
 canvas { display: block; cursor: grab; touch-action: none; }
 body.grabbing canvas { cursor: grabbing; }
-.hud {
-  position: fixed; left: 1.2rem; bottom: 1.2rem; max-width: min(22rem, calc(100vw - 2.4rem));
-  padding: 0.9rem 1rem; border-radius: 0.8rem;
-  background: rgba(10, 14, 34, 0.62); backdrop-filter: blur(8px);
-  border: 1px solid rgba(140, 170, 255, 0.18);
-}
-.hud h1 { margin: 0 0 0.2rem; font: 700 1.15rem/1.2 Georgia, serif; color: #fff; }
-.hud h1 span { font-weight: 400; font-style: italic; color: #9fb4ff; }
-.hud p { margin: 0.25rem 0; }
-.hint { color: #aab6dc; font-size: 0.85rem; }
-.meter { height: 6px; margin: 0.6rem 0 0.3rem; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
-.bar { height: 100%; width: 0; background: #7fd0ff; transition: width 0.15s linear, background 0.3s; }
-.status { font-size: 0.85rem; min-height: 1.2em; font-variant-numeric: tabular-nums; }
+.hud { position: fixed; left: 1.2rem; bottom: 1.2rem; }
 .hud button {
-  margin-top: 0.5rem; padding: 0.45rem 0.9rem; border: 0; border-radius: 999px; cursor: pointer;
-  background: #b8232f; color: #f6ecd6; font: 700 0.85rem system-ui, sans-serif;
+  padding: 0.55rem 1.1rem; border: 0; border-radius: 999px; cursor: pointer;
+  background: #b8232f; color: #f6ecd6; font: 700 0.95rem system-ui, sans-serif;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
 }
 .hud button:hover { background: #d02c39; }
