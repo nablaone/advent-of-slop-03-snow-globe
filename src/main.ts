@@ -6,6 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createRocketEvent } from './rocket';
 import './style.css';
 
 const app = document.querySelector<HTMLElement>('#app');
@@ -520,6 +521,14 @@ const rim = new THREE.Mesh(
 rim.renderOrder = 11;
 globe.add(rim);
 
+// ---------- Earth's answer to too much shaking ----------
+const earthMesh = planets[2]?.mesh;
+if (earthMesh === undefined) throw new Error('Missing Earth');
+const rocketEvent = createRocketEvent({ globe, camera, earth: earthMesh, radius: R, dot: dotTexture });
+const SHAKE_LIMIT = 3; // seconds of shaking Earth puts up with
+let shakeTime = 0;
+let calmTime = 0;
+
 // ---------- shaking: input ----------
 const globePos = new THREE.Vector3();
 const globeVel = new THREE.Vector3();
@@ -626,6 +635,19 @@ const updateGlobe = (dt: number, now: number): void => {
 
   const a = globeAcc.length();
   shakeEnergy = Math.max(shakeEnergy * Math.exp(-dt * 1.6), Math.min(1.2, Math.max(0, a - 6) / 90));
+  // how long the shaking has gone on; short pauses do not count as stopping
+  if (a > 12) {
+    shakeTime += dt;
+    calmTime = 0;
+  } else {
+    calmTime += dt;
+    if (calmTime > 0.4) shakeTime = 0;
+    else if (shakeTime > 0) shakeTime += dt;
+  }
+  if (shakeTime > SHAKE_LIMIT && !rocketEvent.busy()) {
+    rocketEvent.trigger();
+    shakeTime = 0;
+  }
   snowStir = Math.min(1, snowStir * Math.exp(-dt * 0.45) + Math.max(0, a - 2) * dt * 0.08);
 };
 
@@ -823,11 +845,12 @@ const updateHud = (): void => {
   if (status !== null) {
     const worst = planets.reduce((m, p) => (deviation(p) > deviation(m) ? p : m));
     status.textContent =
-      chaos < 0.03
+      rocketEvent.status() ??
+      (chaos < 0.03
         ? 'All orbits nominal.'
         : chaos < 0.12
           ? 'Orbits settling back…'
-          : `Orbits disturbed: ${Math.round(chaos * 100)}%. ${worst.name} is furthest off course.`;
+          : `Orbits disturbed: ${Math.round(chaos * 100)}%. ${worst.name} is furthest off course.`);
   }
 };
 
@@ -856,6 +879,7 @@ const frame = (now: number): void => {
   updateGlobe(dt, now);
   globe.updateMatrixWorld();
   updatePlanets(dt);
+  rocketEvent.update(dt, time);
   santa.updateMatrix();
   updateSanta(dt);
   updateSnow(dt);
