@@ -191,7 +191,7 @@ system.add(sunLight);
 // planets
 type Planet = {
   name: string;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   a0: number;
   e0: number;
   inc0: number;
@@ -207,8 +207,14 @@ type Planet = {
   heft: number; // heavier planets are harder to knock
   line: THREE.LineLoop;
   lineMat: THREE.LineBasicMaterial;
+  lineBase: THREE.Color; // orbit colour when undisturbed
   a: number;
   e: number;
+  dir: number; // 1 prograde, -1 retrograde
+  precess: number; // how fast the ellipse itself turns, rad/s
+  wobble: number; // how far the tilt nods, rad
+  reach: number; // farthest from the sun
+  spin: boolean;
 };
 
 const planetDefs: { name: string; a: number; r: number; period: number; e: number; map?: THREE.Texture; color?: number; ring?: boolean }[] = [
@@ -276,10 +282,157 @@ const planets: Planet[] = planetDefs.map((d, i) => {
     heft: 1 / (1 + d.r * 6),
     line,
     lineMat,
+    lineBase: new THREE.Color(0x8fa8ff),
     a: d.a,
     e: d.e,
+    dir: 1,
+    precess: 0,
+    wobble: 0,
+    reach: MAX_REACH,
+    spin: true,
   };
 });
+
+// ---------- Santa ----------
+// A sled with three reindeer on an orbit no planet would choose: backwards, steeply tilted, very stretched,
+// and the whole ellipse keeps turning and nodding. Built facing +z, so lookAt points it along the path.
+const santa = new THREE.Group();
+const santaParts = (() => {
+  const red = new THREE.MeshStandardMaterial({ color: 0xc4161c, roughness: 0.45 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.9 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd8b04a, metalness: 1, roughness: 0.3 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xf1c7a5, roughness: 0.8 });
+  const brown = new THREE.MeshStandardMaterial({ color: 0x7a4b2a, roughness: 0.8 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3b2414, roughness: 0.9 });
+  const sackMat = new THREE.MeshStandardMaterial({ color: 0x8a6a3a, roughness: 1 });
+  const box = (w: number, h: number, l: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m);
+    mesh.position.set(x, y, z);
+    return mesh;
+  };
+  const ball = (r: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), m);
+    mesh.position.set(x, y, z);
+    return mesh;
+  };
+
+  const sled = new THREE.Group();
+  sled.add(box(0.07, 0.03, 0.1, red, 0, 0, 0)); // seat tub
+  sled.add(box(0.07, 0.045, 0.015, red, 0, 0.02, -0.045)); // backrest
+  sled.add(box(0.074, 0.006, 0.104, gold, 0, 0.016, 0)); // gold trim
+  for (const x of [-0.03, 0.03]) {
+    sled.add(box(0.006, 0.006, 0.13, gold, x, -0.03, 0.005)); // runner
+    const curl = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.003, 6, 12, Math.PI), gold);
+    curl.rotation.y = Math.PI / 2;
+    curl.position.set(x, -0.016, 0.07);
+    sled.add(curl);
+    sled.add(box(0.004, 0.022, 0.004, gold, x, -0.02, -0.03)); // strut
+  }
+  // Santa
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.024, 0.04, 16), red);
+  body.position.set(0, 0.035, -0.012);
+  sled.add(body);
+  sled.add(box(0.05, 0.006, 0.05, white, 0, 0.017, -0.012)); // fur trim
+  sled.add(ball(0.014, skin, 0, 0.068, -0.01)); // head
+  sled.add(ball(0.012, white, 0, 0.061, 0.0)); // beard
+  const hat = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.03, 16), red);
+  hat.position.set(0, 0.09, -0.012);
+  hat.rotation.x = -0.35;
+  sled.add(hat);
+  sled.add(ball(0.006, white, 0, 0.104, -0.018)); // pom-pom
+  sled.add(ball(0.022, sackMat, 0, 0.03, -0.042)); // sack of presents
+  santa.add(sled);
+
+  // reindeer, two in a row and Rudolph in front
+  const deer: THREE.Group[] = [];
+  const positions: [number, number][] = [
+    [-0.022, 0.13],
+    [0.022, 0.13],
+    [0, 0.2],
+  ];
+  positions.forEach(([x, z], i) => {
+    const d = new THREE.Group();
+    d.add(box(0.016, 0.018, 0.045, brown, 0, 0, 0)); // body
+    d.add(box(0.01, 0.022, 0.01, brown, 0, 0.014, 0.022)); // neck
+    d.add(box(0.012, 0.011, 0.018, brown, 0, 0.026, 0.03)); // head
+    for (const sx of [-1, 1]) {
+      const antler = box(0.002, 0.018, 0.002, dark, sx * 0.005, 0.04, 0.024);
+      antler.rotation.z = sx * 0.5;
+      d.add(antler);
+      d.add(box(0.003, 0.02, 0.003, dark, sx * 0.005, -0.017, 0.016)); // front legs
+      d.add(box(0.003, 0.02, 0.003, dark, sx * 0.005, -0.017, -0.016)); // back legs
+    }
+    if (i === 2) {
+      // Rudolph's nose: bright enough to glow through the bloom
+      d.add(ball(0.0045, new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 0.4, 0.3) }), 0, 0.026, 0.041));
+    }
+    d.position.set(x, 0.005, z);
+    santa.add(d);
+    deer.push(d);
+  });
+  // reins
+  const reinGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-0.02, 0.03, 0.04), new THREE.Vector3(-0.022, 0.015, 0.11),
+    new THREE.Vector3(0.02, 0.03, 0.04), new THREE.Vector3(0.022, 0.015, 0.11),
+    new THREE.Vector3(-0.022, 0.015, 0.15), new THREE.Vector3(0, 0.015, 0.18),
+    new THREE.Vector3(0.022, 0.015, 0.15), new THREE.Vector3(0, 0.015, 0.18),
+  ]);
+  santa.add(new THREE.LineSegments(reinGeo, new THREE.LineBasicMaterial({ color: 0xd8b04a })));
+  santa.scale.setScalar(1.9);
+  return { deer, sled };
+})();
+system.add(santa);
+
+{
+  const lineMat = new THREE.LineDashedMaterial({ color: 0xffd36a, transparent: true, opacity: 0.5, depthWrite: false, dashSize: 0.04, gapSize: 0.03 });
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ORBIT_SEGMENTS * 3), 3));
+  const line = new THREE.LineLoop(lineGeo, lineMat);
+  system.add(line);
+  const k = 0.9;
+  planets.push({
+    name: 'Santa',
+    mesh: santa,
+    a0: 0.92,
+    e0: 0.58,
+    inc0: 1.15, // about 65 degrees off the plane of the planets
+    node0: 0.4,
+    peri0: 1.2,
+    omega: (Math.PI * 2) / 15,
+    theta: 2.5,
+    x: new Float32Array(5),
+    v: new Float32Array(5),
+    k,
+    c: 2 * 0.38 * Math.sqrt(k),
+    heft: 1.3, // light sled: shaking throws it further than any planet
+    line,
+    lineMat: lineMat as unknown as THREE.LineBasicMaterial,
+    lineBase: new THREE.Color(0xffd36a),
+    a: 0.92,
+    e: 0.58,
+    dir: -1,
+    precess: 0.11,
+    wobble: 0.35,
+    reach: 1.5, // stays clear of the snowy floor whichever way the ellipse turns
+    spin: false,
+  });
+}
+
+// sparkle trail behind the sled
+const TRAIL = 90;
+const trailPos = new Float32Array(TRAIL * 3);
+const trailCol = new Float32Array(TRAIL * 3);
+const trailGeo = new THREE.BufferGeometry();
+trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
+const trail = new THREE.Points(
+  trailGeo,
+  new THREE.PointsMaterial({ size: 0.05, map: dotTexture, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+);
+trail.frustumCulled = false;
+system.add(trail);
+let trailHead = 0;
+let trailTimer = 0;
 
 // the Moon
 const moon = new THREE.Mesh(new THREE.SphereGeometry(0.016, 16, 12), new THREE.MeshStandardMaterial({ color: 0xcfcfcf, roughness: 0.9 }));
@@ -495,19 +648,26 @@ const updatePlanets = (dt: number): void => {
     }
     let e = Math.min(0.72, Math.abs(p.e0 + (p.x[1] ?? 0)));
     let a = Math.max(0.24, p.a0 + (p.x[0] ?? 0));
-    if (a * (1 + e) > MAX_REACH) a = MAX_REACH / (1 + e);
+    if (a * (1 + e) > p.reach) a = p.reach / (1 + e);
     if (a * (1 - e) < SUN_R + 0.08) e = 1 - (SUN_R + 0.08) / a;
     p.a = a;
     p.e = e;
-    const inc = p.inc0 + (p.x[2] ?? 0);
+    p.node0 += p.precess * dt;
+    p.peri0 -= p.precess * 0.6 * dt;
+    const inc = p.inc0 + Math.sin(time * 0.37) * p.wobble + (p.x[2] ?? 0);
     const node = p.node0 + (p.x[3] ?? 0);
     const peri = p.peri0 + (p.x[4] ?? 0);
 
     // Kepler: faster near the sun, slower far away
     const dth = p.omega * Math.pow(p.a0 / a, 1.5) * Math.pow(1 + e * Math.cos(p.theta), 2) / Math.pow(1 - e * e, 1.5);
-    p.theta += dth * dt;
+    p.theta += p.dir * dth * dt;
     orbitPoint(a, e, inc, node, peri, p.theta, p.mesh.position);
-    p.mesh.rotation.y += dt * 1.5;
+    if (p.spin) p.mesh.rotation.y += dt * 1.5;
+    else {
+      // face along the path
+      orbitPoint(a, e, inc, node, peri, p.theta + p.dir * 0.02, tmp);
+      p.mesh.lookAt(system.localToWorld(tmp));
+    }
 
     const geo = p.line.geometry.attributes.position as THREE.BufferAttribute;
     for (let s = 0; s < ORBIT_SEGMENTS; s++) {
@@ -515,9 +675,10 @@ const updatePlanets = (dt: number): void => {
       geo.setXYZ(s, tmp.x, tmp.y, tmp.z);
     }
     geo.needsUpdate = true;
-    const dev = deviation(p);
-    p.lineMat.opacity = 0.16 + Math.min(1, dev) * 0.55;
-    p.lineMat.color.setRGB(0.56 + 0.44 * Math.min(1, dev), 0.66 - 0.3 * Math.min(1, dev), 1 - 0.6 * Math.min(1, dev));
+    if (!p.spin) p.line.computeLineDistances();
+    const dev = Math.min(1, deviation(p));
+    p.lineMat.opacity = (p.spin ? 0.16 : 0.45) + dev * 0.5;
+    p.lineMat.color.copy(p.lineBase).lerp(disturbed, dev);
   }
   const earth = planets[2];
   if (earth !== undefined) {
@@ -525,6 +686,37 @@ const updatePlanets = (dt: number): void => {
     moon.position.copy(earth.mesh.position).add(tmp.set(Math.cos(moonAngle) * 0.1, Math.sin(moonAngle) * 0.02, Math.sin(moonAngle) * 0.1));
   }
   belt.rotation.y += dt * 0.05;
+};
+
+const disturbed = new THREE.Color(1, 0.36, 0.4);
+
+const updateSanta = (dt: number): void => {
+  // reindeer gallop
+  santaParts.deer.forEach((d, i) => {
+    d.position.y = 0.005 + Math.abs(Math.sin(time * 9 + i * 1.3)) * 0.008;
+    d.rotation.x = Math.sin(time * 9 + i * 1.3) * 0.12;
+  });
+  santaParts.sled.rotation.z = Math.sin(time * 2.3) * 0.08;
+  // drop a sparkle behind the sled
+  trailTimer += dt;
+  while (trailTimer > 0.03) {
+    trailTimer -= 0.03;
+    const o = trailHead * 3;
+    tmp.set((Math.random() - 0.5) * 0.03, -0.02 + (Math.random() - 0.5) * 0.02, -0.06).applyMatrix4(santa.matrix);
+    trailPos[o] = tmp.x;
+    trailPos[o + 1] = tmp.y;
+    trailPos[o + 2] = tmp.z;
+    trailHead = (trailHead + 1) % TRAIL;
+  }
+  for (let i = 0; i < TRAIL; i++) {
+    const age = (trailHead - 1 - i + TRAIL) % TRAIL; // 0: newest
+    const f = (1 - age / TRAIL) ** 2 * (0.6 + 0.4 * Math.sin(time * 20 + i));
+    trailCol[i * 3] = 1.6 * f;
+    trailCol[i * 3 + 1] = 1.2 * f;
+    trailCol[i * 3 + 2] = 0.5 * f;
+  }
+  (trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  (trailGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
 };
 
 const deviation = (p: Planet): number =>
@@ -656,6 +848,8 @@ const frame = (now: number): void => {
   updateGlobe(dt, now);
   globe.updateMatrixWorld();
   updatePlanets(dt);
+  santa.updateMatrix();
+  updateSanta(dt);
   updateSnow(dt);
   sun.rotation.y += dt * 0.3;
   const pulse = 1 + Math.sin(time * 2.1) * 0.04 + shakeEnergy * 0.5;
