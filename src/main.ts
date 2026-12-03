@@ -529,6 +529,7 @@ let dragging = false;
 let dragStart = { x: 0, y: 0 };
 let autoShakeUntil = 0;
 let shakeEnergy = 0; // smoothed, 0..~1
+let snowStir = 0; // how stirred up the snow is, 0..1; even a small shake fills it, it fades over seconds
 const deviceKick = new THREE.Vector3();
 
 const worldPerPixel = (): number => (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.distanceTo(lookAt)) / window.innerHeight;
@@ -625,6 +626,7 @@ const updateGlobe = (dt: number, now: number): void => {
 
   const a = globeAcc.length();
   shakeEnergy = Math.max(shakeEnergy * Math.exp(-dt * 1.6), Math.min(1.2, Math.max(0, a - 6) / 90));
+  snowStir = Math.min(1, snowStir * Math.exp(-dt * 0.45) + Math.max(0, a - 2) * dt * 0.08);
 };
 
 const updatePlanets = (dt: number): void => {
@@ -725,10 +727,10 @@ const deviation = (p: Planet): number =>
 const updateSnow = (dt: number): void => {
   // gravity and the globe's own motion, as felt inside the glass
   invQuat.copy(globe.quaternion).invert();
-  localAcc.copy(globeAcc).multiplyScalar(-0.03).add(tmp2.set(0, -0.42, 0)).applyQuaternion(invQuat);
+  localAcc.copy(globeAcc).multiplyScalar(-0.1).add(tmp2.set(0, -0.24, 0)).applyQuaternion(invQuat);
   sunLocal.set(0, 0, 0).applyMatrix4(system.matrix);
-  const turb = shakeEnergy * 1.8;
-  const drag = Math.exp(-dt * 2.6);
+  const turb = snowStir * 3.2;
+  const drag = Math.exp(-dt * 2.0);
   const wall = R - 0.035;
   for (let i = 0; i < SNOW_COUNT; i++) {
     const o = i * 3;
@@ -745,9 +747,9 @@ const updateSnow = (dt: number): void => {
     let az = localAcc.z * (0.7 + sd * 0.6);
     // swirl while the globe is being shaken
     if (turb > 0.01) {
-      ax += Math.sin(py * 2.3 + time * 3.1 + sd * 6) * turb;
-      ay += Math.sin(pz * 2.1 + time * 2.7 + sd * 4) * turb * 1.4 + turb * 0.6;
-      az += Math.sin(px * 2.5 + time * 3.3 + sd * 5) * turb;
+      ax += Math.sin(py * 2.3 + time * 3.1 + sd * 6) * turb * 1.6;
+      ay += Math.sin(pz * 2.1 + time * 2.7 + sd * 4) * turb * 1.6 + turb * 0.2;
+      az += Math.sin(px * 2.5 + time * 3.3 + sd * 5) * turb * 1.6;
     }
     // flutter
     ax += Math.sin(time * 1.3 + sd * 40) * 0.05;
@@ -775,6 +777,12 @@ const updateSnow = (dt: number): void => {
       if (vy < 0) vy = 0;
       vx *= 0.8;
       vz *= 0.8;
+    }
+    // a shake kicks settled snow back up into the water
+    if (py < FLOOR_Y + 0.05 && snowStir > 0.04 && Math.random() < snowStir * 0.25) {
+      vy = (1 + Math.random() * 4.5) * snowStir;
+      vx += (Math.random() - 0.5) * snowStir * 3.5;
+      vz += (Math.random() - 0.5) * snowStir * 3.5;
     }
     const len = Math.sqrt(px * px + py * py + pz * pz);
     if (len > wall) {
