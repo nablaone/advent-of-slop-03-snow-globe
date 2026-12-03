@@ -1,4 +1,4 @@
-// A snow globe with the solar system inside. Grab it and shake it: the snow swirls, the solar wind gusts,
+// A snow globe with the solar system inside. Grab it and shake it: the snow swirls,
 // and the planets are knocked off their orbits. Every orbit drifts back to normal on its own.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -17,7 +17,6 @@ const FLOOR_Y = -1.62; // snowy floor inside the globe
 const SUN_R = 0.17;
 const MAX_REACH = 1.86; // farthest a planet may swing from the sun
 const SNOW_COUNT = 1600;
-const WIND_COUNT = 1400;
 
 // ---------- renderer, scene, camera ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -335,23 +334,6 @@ const snow = new THREE.Points(
 snow.frustumCulled = false;
 globe.add(snow);
 
-// ---------- solar wind ----------
-const windPos = new Float32Array(WIND_COUNT * 3);
-const windVel = new Float32Array(WIND_COUNT * 3);
-const windCol = new Float32Array(WIND_COUNT * 3);
-const windAge = new Float32Array(WIND_COUNT).fill(-1); // < 0: dead
-const windGeo = new THREE.BufferGeometry();
-windGeo.setAttribute('position', new THREE.BufferAttribute(windPos, 3));
-windGeo.setAttribute('color', new THREE.BufferAttribute(windCol, 3));
-const wind = new THREE.Points(
-  windGeo,
-  new THREE.PointsMaterial({ size: 0.09, map: dotTexture, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
-);
-wind.frustumCulled = false;
-system.add(wind);
-let windCursor = 0;
-let windDebt = 0;
-
 // ---------- the glass ----------
 const glass = new THREE.Mesh(
   new THREE.SphereGeometry(R + 0.02, 96, 64),
@@ -578,23 +560,16 @@ const updateSnow = (dt: number): void => {
     // flutter
     ax += Math.sin(time * 1.3 + sd * 40) * 0.05;
     az += Math.cos(time * 1.1 + sd * 30) * 0.05;
-    // the solar wind blows snow away from the sun
+    // snow does not pass through the sun
     const dx = px - sunLocal.x;
     const dy = py - sunLocal.y;
     const dz = pz - sunLocal.z;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 < 0.5) {
-      const d = Math.sqrt(d2) + 1e-4;
-      const f = (0.05 / (d2 + 0.02)) * (1 + shakeEnergy * 2);
-      ax += (dx / d) * f;
-      ay += (dy / d) * f;
-      az += (dz / d) * f;
-      if (d < SUN_R + 0.03) {
-        const s = (SUN_R + 0.03) / d;
-        px = sunLocal.x + dx * s;
-        py = sunLocal.y + dy * s;
-        pz = sunLocal.z + dz * s;
-      }
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-4;
+    if (d < SUN_R + 0.03) {
+      const s = (SUN_R + 0.03) / d;
+      px = sunLocal.x + dx * s;
+      py = sunLocal.y + dy * s;
+      pz = sunLocal.z + dz * s;
     }
     vx = (vx + ax * dt) * drag;
     vy = (vy + ay * dt) * drag;
@@ -635,59 +610,6 @@ const updateSnow = (dt: number): void => {
     snowVel[o + 2] = vz;
   }
   (snowGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-};
-
-const updateWind = (dt: number): void => {
-  // emit
-  windDebt += dt * (220 + shakeEnergy * 900);
-  while (windDebt >= 1) {
-    windDebt -= 1;
-    const i = windCursor;
-    windCursor = (windCursor + 1) % WIND_COUNT;
-    tmp.set(randn(), randn() * 0.6, randn()).normalize();
-    const o = i * 3;
-    windPos[o] = tmp.x * SUN_R;
-    windPos[o + 1] = tmp.y * SUN_R;
-    windPos[o + 2] = tmp.z * SUN_R;
-    const speed = 0.3 + Math.random() * 0.25 + shakeEnergy * 0.8;
-    // Parker spiral: the sun spins, so the wind curves
-    tmp2.set(-tmp.z, 0, tmp.x).multiplyScalar(0.22);
-    windVel[o] = tmp.x * speed + tmp2.x;
-    windVel[o + 1] = tmp.y * speed;
-    windVel[o + 2] = tmp.z * speed + tmp2.z;
-    windAge[i] = 0;
-  }
-  const limit2 = (R - 0.06) * (R - 0.06);
-  for (let i = 0; i < WIND_COUNT; i++) {
-    const o = i * 3;
-    let age = windAge[i] ?? -1;
-    if (age < 0) {
-      windCol[o] = windCol[o + 1] = windCol[o + 2] = 0;
-      continue;
-    }
-    age += dt;
-    const px = (windPos[o] ?? 0) + (windVel[o] ?? 0) * dt;
-    const py = (windPos[o + 1] ?? 0) + (windVel[o + 1] ?? 0) * dt;
-    const pz = (windPos[o + 2] ?? 0) + (windVel[o + 2] ?? 0) * dt;
-    windPos[o] = px;
-    windPos[o + 1] = py;
-    windPos[o + 2] = pz;
-    const r2 = px * px + py * py + pz * pz;
-    if (r2 > limit2 || age > 6) {
-      windAge[i] = -1;
-      continue;
-    }
-    windAge[i] = age;
-    const r = Math.sqrt(r2) / R; // 0 at the sun, 1 at the glass
-    const fade = Math.min(1, age * 4) * (1 - r * r) * 0.9;
-    // hot near the sun, cold blue farther out
-    const hot = Math.max(0, 1 - r * 3); // orange at the sun, cyan once it is out
-    windCol[o] = (0.25 + 1.3 * hot) * fade;
-    windCol[o + 1] = (0.75 + 0.1 * hot) * fade;
-    windCol[o + 2] = (1.5 - 1.1 * hot) * fade;
-  }
-  (windGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-  (windGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
 };
 
 const updateHud = (): void => {
@@ -735,7 +657,6 @@ const frame = (now: number): void => {
   globe.updateMatrixWorld();
   updatePlanets(dt);
   updateSnow(dt);
-  updateWind(dt);
   sun.rotation.y += dt * 0.3;
   const pulse = 1 + Math.sin(time * 2.1) * 0.04 + shakeEnergy * 0.5;
   corona.scale.setScalar(0.6 * pulse);
